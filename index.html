@@ -1,0 +1,670 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Metal Strike - MVP</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html, body { margin: 0; height: 100%; background: #111; display: flex; align-items: center; justify-content: center; }
+  canvas { background: #000; width: min(100vw, 177.78vh); image-rendering: pixelated; }
+</style>
+</head>
+<body>
+<canvas id="c" width="800" height="450"></canvas>
+<script>
+"use strict";
+const cv = document.getElementById("c");
+const ctx = cv.getContext("2d");
+const W = 800, H = 450, GROUND = 380, LEVEL_W = 3600;
+
+// ---------- Datos ----------
+const CHARACTERS = [
+  { name: "MARCO", desc: "Equilibrado",       pal: "marco", hp: 3, speed: 190, fireDelay: 0.22, grenades: 10 },
+  { name: "TARMA", desc: "Resistente y lento", pal: "tarma", hp: 5, speed: 150, fireDelay: 0.28, grenades: 8 },
+  { name: "ERI",   desc: "Rapida y ligera",    pal: "eri",   hp: 2, speed: 235, fireDelay: 0.16, grenades: 12 },
+];
+
+// ---------- Pixel art: sprites ----------
+ctx.imageSmoothingEnabled = false;
+const PX = 2; // cada pixel del sprite = 2x2 pixeles del canvas
+
+function mk(w, h) { const c = document.createElement("canvas"); c.width = w; c.height = h; return c; }
+function lcg(seed) { let s = seed; return () => (s = (s * 1664525 + 1013904223) >>> 0) / 4294967296; }
+
+// Sprite de soldado 12x20 (mira a la derecha). K=contorno H/h=casco S/s=piel B/b=ropa P/p=pantalon G=arma
+const SOLDIER_UPPER = [
+  "....KKKK....",
+  "...KHHHHK...",
+  "..KHHHHHhK..",
+  "..KhhhhhhhK.",
+  "..KSSSSSSK..",
+  "..KSKSSKSK..",
+  "..KSSSSSSK..",
+  "...KKssKK...",
+  "..KBBBBBBK..",
+  ".KBBBBBBBKK.",
+  ".KBbBBBGGGGK",
+  ".KBbBBBKKKK.",
+  "..KbbBBBBK..",
+  "..KPPPPPPK..",
+];
+const SOLDIER_LEGS = {
+  idle:  ["..KPPPPPPK..", "..KPPKKPPK..", "..KPPK.KPPK.", "..KPPK.KPPK.", "..KppK.KppK.", ".KKKKK.KKKK."],
+  run1:  ["..KPPPPPPK..", ".KPPPKKPPPK.", "KPPPK..KPPK.", "KppK....KPPK", "KKK.....KppK", "........KKKK"],
+  run2:  ["..KPPPPPPK..", "..KPPPPPPK..", "...KPPPPK...", "...KPPPPK...", "...KppppK...", "...KKKKKK..."],
+  jump:  ["..KPPPPPPK..", ".KPPPKKPPPK.", ".KPPPK.KPPK.", "..KKppK.KppK", "....KKK..KKK", "............"],
+};
+const PALETTES = {
+  marco: { H: "#dc2626", h: "#991b1b", B: "#3b82f6", b: "#1d4ed8" },
+  tarma: { H: "#65a30d", h: "#3f6212", B: "#a16207", b: "#713f12" },
+  eri:   { H: "#facc15", h: "#ca8a04", B: "#ec4899", b: "#9d174d" },
+  rebel: { H: "#166534", h: "#14532d", B: "#4d7c0f", b: "#365314" },
+  runner:{ H: "#7f1d1d", h: "#450a0a", B: "#b91c1c", b: "#7f1d1d" },
+  pow:   { H: "#e7d3b0", h: "#c9b48a", B: "#d4d4d8", b: "#a1a1aa", G: null },
+};
+const PAL_BASE = { K: "#1c1917", S: "#f5c9a0", s: "#d9a070", P: "#57534e", p: "#292524", G: "#9ca3af" };
+
+const spriteCache = {};
+function soldierSprite(pal, frame) {
+  const key = pal + frame;
+  if (spriteCache[key]) return spriteCache[key];
+  const rows = SOLDIER_UPPER.concat(SOLDIER_LEGS[frame]);
+  const colors = Object.assign({}, PAL_BASE, PALETTES[pal]);
+  const c = mk(12, 20), g = c.getContext("2d");
+  rows.forEach((row, y) => {
+    for (let x = 0; x < 12; x++) {
+      const col = colors[row[x]];
+      if (row[x] !== "." && col) { g.fillStyle = col; g.fillRect(x, y, 1, 1); }
+    }
+  });
+  return (spriteCache[key] = c);
+}
+
+function drawSpr(img, x, y, flip, scale = PX) {
+  x = Math.round(x); y = Math.round(y);
+  ctx.save();
+  if (flip) { ctx.translate(x + img.width * scale, y); ctx.scale(-1, 1); }
+  else ctx.translate(x, y);
+  ctx.drawImage(img, 0, 0, img.width * scale, img.height * scale);
+  ctx.restore();
+}
+
+function disc(g, cx, cy, r, col) {
+  g.fillStyle = col;
+  for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) if (x * x + y * y <= r * r + r * 0.5) g.fillRect(cx + x, cy + y, 1, 1);
+}
+
+// Tanque jefe 135x60 (el canon ocupa los primeros 25px)
+function buildTank() {
+  const c = mk(135, 60), g = c.getContext("2d");
+  // orugas
+  g.fillStyle = "#1f2937"; g.fillRect(27, 40, 106, 20);
+  g.fillStyle = "#374151"; g.fillRect(27, 40, 106, 2);
+  for (let i = 0; i < 6; i++) { disc(g, 38 + i * 18, 51, 8, "#111827"); disc(g, 38 + i * 18, 51, 4, "#4b5563"); disc(g, 38 + i * 18, 51, 1, "#9ca3af"); }
+  // casco
+  g.fillStyle = "#3a4a2e"; g.fillRect(30, 18, 100, 26);
+  g.fillStyle = "#4d5f3f"; g.fillRect(30, 18, 100, 20);
+  g.fillStyle = "#6b8056"; g.fillRect(30, 18, 100, 2);
+  g.fillStyle = "#2c3a22";
+  for (let x = 34; x < 128; x += 8) { g.fillRect(x, 24, 2, 2); g.fillRect(x, 34, 2, 2); }
+  g.fillStyle = "#dc2626"; g.fillRect(100, 26, 8, 8); g.fillStyle = "#fde047"; g.fillRect(102, 28, 4, 4);
+  // rejillas de motor
+  g.fillStyle = "#1c2417"; for (let y = 26; y < 38; y += 3) g.fillRect(112, y, 14, 1);
+  // torreta
+  g.fillStyle = "#3a4a2e"; g.fillRect(55, 4, 54, 18);
+  g.fillStyle = "#566b44"; g.fillRect(55, 4, 54, 12);
+  g.fillStyle = "#6b8056"; g.fillRect(55, 4, 54, 2);
+  g.fillStyle = "#2c3a22"; g.fillRect(78, 0, 16, 5); g.fillStyle = "#566b44"; g.fillRect(80, 0, 12, 2);
+  g.fillStyle = "#0f172a"; g.fillRect(60, 9, 10, 4); g.fillStyle = "#38bdf8"; g.fillRect(61, 10, 3, 2);
+  // canon
+  g.fillStyle = "#1c2417"; g.fillRect(2, 12, 58, 8);
+  g.fillStyle = "#3b4a33"; g.fillRect(2, 12, 58, 3);
+  g.fillStyle = "#0b0f09"; g.fillRect(0, 10, 6, 12);
+  return c;
+}
+
+// Props decorativos
+function buildCactus() {
+  const c = mk(12, 20), g = c.getContext("2d");
+  g.fillStyle = "#166534"; g.fillRect(4, 2, 4, 18); g.fillRect(1, 8, 3, 2); g.fillRect(1, 5, 2, 5); g.fillRect(8, 11, 3, 2); g.fillRect(9, 7, 2, 6);
+  g.fillStyle = "#22c55e"; g.fillRect(4, 2, 1, 18); g.fillRect(1, 5, 1, 5); g.fillRect(9, 7, 1, 6);
+  g.fillStyle = "#14532d"; g.fillRect(7, 3, 1, 16);
+  return c;
+}
+function buildCrate() {
+  const c = mk(16, 14), g = c.getContext("2d");
+  g.fillStyle = "#713f12"; g.fillRect(0, 0, 16, 14);
+  g.fillStyle = "#a16207"; g.fillRect(1, 1, 14, 12);
+  g.fillStyle = "#713f12"; for (let i = 0; i < 12; i++) { g.fillRect(2 + i, 2 + i, 1, 1); g.fillRect(13 - i, 2 + i, 1, 1); }
+  g.fillStyle = "#ca8a04"; g.fillRect(1, 1, 14, 1);
+  return c;
+}
+function buildSandbags() {
+  const c = mk(24, 10), g = c.getContext("2d");
+  const row = (y, x0, n) => { for (let i = 0; i < n; i++) { g.fillStyle = "#78350f"; g.fillRect(x0 + i * 8, y, 8, 5); g.fillStyle = "#b8935a"; g.fillRect(x0 + i * 8 + 1, y + 1, 6, 3); g.fillStyle = "#d4b483"; g.fillRect(x0 + i * 8 + 1, y + 1, 6, 1); } };
+  row(5, 0, 3); row(0, 4, 2);
+  return c;
+}
+
+// Fondos (baja resolucion, escalados x2)
+function buildBackgrounds() {
+  const m = mk(256, 70), mg = m.getContext("2d");
+  for (let x = 0; x < 256; x++) {
+    const a = Math.sin(x / 256 * Math.PI * 4) * 14 + Math.sin(x / 256 * Math.PI * 10) * 7 + Math.sin(x / 256 * Math.PI * 18) * 3;
+    const top = Math.round(36 + a);
+    mg.fillStyle = "#b8431a"; mg.fillRect(x, top, 1, 70 - top);
+    mg.fillStyle = "#d9591f"; mg.fillRect(x, top, 1, 2);
+    mg.fillStyle = "#9a3412"; for (let y = top + 6; y < 70; y += 6) if ((x + y) % 3 === 0) mg.fillRect(x, y, 1, 1);
+  }
+  const r = mk(320, 70), rg = r.getContext("2d"), rnd = lcg(7);
+  let x = 0;
+  while (x < 320) {
+    const w = Math.min(320 - x, 22 + Math.floor(rnd() * 20)), h = 28 + Math.floor(rnd() * 34);
+    rg.fillStyle = "#6b2a12"; rg.fillRect(x, 70 - h, w, h);
+    rg.fillStyle = "#8a3a1a"; rg.fillRect(x, 70 - h, 2, h);
+    rg.fillStyle = "#3f1709"; rg.fillRect(x + w - 2, 70 - h, 2, h);
+    // techo roto
+    for (let i = 0; i < w; i += 4) { const cut = Math.floor(rnd() * 5); rg.clearRect(x + i, 70 - h, 4, cut); }
+    // ventanas
+    rg.fillStyle = "#220d05";
+    for (let wy = 70 - h + 8; wy < 62; wy += 10) for (let wx = x + 5; wx + 4 < x + w - 3; wx += 8) if (rnd() > 0.25) rg.fillRect(wx, wy, 4, 5);
+    x += w + 2 + Math.floor(rnd() * 3);
+  }
+  const gr = mk(64, 35), gg = gr.getContext("2d"), grnd = lcg(3);
+  gg.fillStyle = "#d9a152"; gg.fillRect(0, 0, 64, 35);
+  gg.fillStyle = "#8a5a1c"; gg.fillRect(0, 0, 64, 2);
+  gg.fillStyle = "#f0c27a"; gg.fillRect(0, 2, 64, 2);
+  for (let i = 0; i < 90; i++) { gg.fillStyle = grnd() > 0.5 ? "#c28a3e" : "#e9b86a"; gg.fillRect(Math.floor(grnd() * 64), 4 + Math.floor(grnd() * 31), 2, 1); }
+  for (let i = 0; i < 4; i++) { gg.fillStyle = "#8a6a3c"; gg.fillRect(Math.floor(grnd() * 60), 8 + Math.floor(grnd() * 24), 3, 2); }
+  return { mountains: m, ruins: r, ground: gr };
+}
+
+const BG = buildBackgrounds();
+const TANK = buildTank();
+const PROP_SPR = { cactus: buildCactus(), crate: buildCrate(), sandbags: buildSandbags() };
+const PROPS = [];
+(() => {
+  const rnd = lcg(11), types = ["cactus", "crate", "sandbags", "cactus"];
+  for (let x = 250; x < LEVEL_W - 300; x += 140 + Math.floor(rnd() * 160)) PROPS.push({ x, type: types[Math.floor(rnd() * types.length)] });
+})();
+
+// ---------- Input ----------
+const keys = {}, pressed = {};
+addEventListener("keydown", e => {
+  if (["ArrowUp","ArrowDown","ArrowLeft","ArrowRight","Space"].includes(e.code)) e.preventDefault();
+  if (!keys[e.code]) pressed[e.code] = true;
+  keys[e.code] = true;
+});
+addEventListener("keyup", e => { keys[e.code] = false; });
+const down = (...c) => c.some(k => keys[k]);
+const hit  = (...c) => c.some(k => pressed[k]);
+
+// ---------- Audio (beeps simples) ----------
+let actx = null;
+function beep(freq, dur, type = "square", vol = 0.05) {
+  try {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = type; o.frequency.value = freq;
+    g.gain.setValueAtTime(vol, actx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.0001, actx.currentTime + dur);
+    o.connect(g); g.connect(actx.destination);
+    o.start(); o.stop(actx.currentTime + dur);
+  } catch (e) {}
+}
+
+// ---------- Estado ----------
+let state = "title"; // title | select | intro | play | gameover | victory
+let selected = 0, t = 0, introT = 0;
+let P, camX, bullets, ebullets, grenades, enemies, particles, pickups, spawns, boss, score, lives, goBlink, shake;
+
+function rectHit(a, b) {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+function startMission() {
+  const c = CHARACTERS[selected];
+  score = 0; lives = 3; camX = 0; shake = 0;
+  bullets = []; ebullets = []; grenades = []; enemies = []; particles = []; pickups = [];
+  boss = null;
+  spawns = [];
+  // Soldados repartidos por el nivel
+  [500,750,900,1150,1300,1500,1700,1850,2100,2250,2450,2650,2800,2950].forEach((x, i) => {
+    spawns.push({ x, type: i % 4 === 3 ? "runner" : "soldier" });
+  });
+  pickups.push({ x: 1000, y: GROUND - 40, w: 24, h: 40, type: "pow", free: false });
+  pickups.push({ x: 1950, y: GROUND - 40, w: 24, h: 40, type: "pow", free: false });
+  spawnPlayer(true);
+  P.char = c;
+  state = "intro"; introT = 0;
+}
+
+function spawnPlayer(first) {
+  const c = CHARACTERS[selected];
+  P = {
+    x: first ? 60 : camX + 60, y: GROUND - 40, w: 24, h: 40, vx: 0, vy: 0, face: 1,
+    hp: c.hp, grenades: c.grenades, shootT: 0, inv: first ? 0 : 2, onGround: true,
+    hmg: false, char: c,
+  };
+}
+
+// ---------- Efectos ----------
+const FIRE = ["#fde047", "#fb923c", "#dc2626", "#7c2d12"];
+function boom(x, y, n = 12, col) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2, s = 40 + Math.random() * 160;
+    particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 40, life: 0.3 + Math.random() * 0.4, col: col || FIRE[Math.floor(Math.random() * FIRE.length)], r: 2 + Math.random() * 3 });
+  }
+}
+
+// ---------- Update ----------
+function update(dt) {
+  t += dt;
+  if (state === "title") {
+    if (hit("Enter", "Space")) { state = "select"; beep(600, 0.1); }
+  } else if (state === "select") {
+    if (hit("ArrowLeft", "KeyA")) { selected = (selected + CHARACTERS.length - 1) % CHARACTERS.length; beep(400, 0.05); }
+    if (hit("ArrowRight", "KeyD")) { selected = (selected + 1) % CHARACTERS.length; beep(400, 0.05); }
+    if (hit("Enter", "Space")) { beep(800, 0.2); startMission(); }
+    if (hit("Escape")) state = "title";
+  } else if (state === "intro") {
+    introT += dt;
+    if (introT > 3 || hit("Enter")) state = "play";
+  } else if (state === "play") {
+    updatePlay(dt);
+  } else if (state === "gameover" || state === "victory") {
+    if (hit("Enter")) { state = "select"; beep(600, 0.1); }
+  }
+  for (const k in pressed) pressed[k] = false;
+}
+
+function updatePlay(dt) {
+  const c = P.char;
+  // Movimiento
+  let dir = 0;
+  if (down("ArrowLeft", "KeyA")) dir -= 1;
+  if (down("ArrowRight", "KeyD")) dir += 1;
+  P.vx = dir * c.speed;
+  if (dir) P.face = dir;
+  if (hit("ArrowUp", "KeyW", "Space") && P.onGround) { P.vy = -480; P.onGround = false; beep(300, 0.1, "triangle"); }
+  P.vy += 1300 * dt;
+  P.x += P.vx * dt; P.y += P.vy * dt;
+  if (P.y + P.h >= GROUND) { P.y = GROUND - P.h; P.vy = 0; P.onGround = true; }
+  const maxCam = LEVEL_W - W;
+  const minX = camX, maxX = (boss ? maxCam : LEVEL_W) + W - P.w;
+  P.x = Math.max(minX, Math.min(maxX, P.x));
+  if (P.inv > 0) P.inv -= dt;
+
+  // Camara: solo avanza hacia la derecha; se bloquea durante el jefe
+  const lockCam = boss && boss.active;
+  const target = Math.min(maxCam, P.x - W * 0.4);
+  if (!lockCam && target > camX) camX = target;
+  if (camX >= maxCam) camX = maxCam;
+
+  // Disparo (J / Z / click no) - mantener apretado
+  P.shootT -= dt;
+  if (down("KeyJ", "KeyZ") && P.shootT <= 0) {
+    P.shootT = P.hmg ? c.fireDelay * 0.45 : c.fireDelay;
+    const spread = P.hmg ? (Math.random() - 0.5) * 30 : 0;
+    bullets.push({ x: P.x + P.w / 2 + P.face * 16, y: P.y + 14, vx: P.face * 650, vy: spread, w: 8, h: 4, dmg: 1 });
+    beep(P.hmg ? 700 : 520, 0.04);
+  }
+  // Granada
+  if (hit("KeyK", "KeyX") && P.grenades > 0) {
+    P.grenades--;
+    grenades.push({ x: P.x + P.w / 2, y: P.y + 10, vx: P.face * 260 + P.vx * 0.3, vy: -330, w: 8, h: 8 });
+    beep(200, 0.1, "sawtooth");
+  }
+
+  // Spawns de enemigos
+  for (let i = spawns.length - 1; i >= 0; i--) {
+    const s = spawns[i];
+    if (camX + W + 40 > s.x) {
+      enemies.push({
+        x: camX + W + 40, y: GROUND - 40, w: 24, h: 40, vx: 0, hp: s.type === "runner" ? 1 : 2,
+        type: s.type, shootT: 1 + Math.random(), dead: false,
+      });
+      spawns.splice(i, 1);
+    }
+  }
+  // Activar jefe
+  if (!boss && camX >= LEVEL_W - W - 5 && spawns.length === 0) {
+    boss = { x: LEVEL_W - 280, y: GROUND - 120, w: 220, h: 120, hp: 60, max: 60, active: true, shootT: 2, dir: -1, startX: LEVEL_W - 280, intro: 1.5 };
+    shake = 0.5; beep(90, 0.6, "sawtooth", 0.1);
+  }
+
+  // Enemigos
+  for (const e of enemies) {
+    const dx = P.x - e.x;
+    if (e.type === "runner") {
+      e.vx = Math.sign(dx) * 170;
+    } else {
+      const dist = Math.abs(dx);
+      e.vx = dist > 260 ? Math.sign(dx) * 60 : 0;
+      e.shootT -= dt;
+      if (e.shootT <= 0 && dist < 520 && e.x < camX + W && e.x > camX) {
+        e.shootT = 1.6 + Math.random();
+        const d = Math.sign(dx) || 1;
+        ebullets.push({ x: e.x + 12, y: e.y + 14, vx: d * 240, vy: 0, w: 7, h: 7 });
+        beep(260, 0.05);
+      }
+    }
+    e.x += e.vx * dt;
+    if (rectHit(e, P) && P.inv <= 0) hurtPlayer();
+  }
+  enemies = enemies.filter(e => !e.dead);
+
+  // Jefe
+  if (boss) {
+    if (boss.hitT > 0) boss.hitT -= dt;
+    if (boss.intro > 0) boss.intro -= dt;
+    else {
+      boss.x += boss.dir * 35 * dt;
+      if (boss.x < boss.startX - 120) boss.dir = 1;
+      if (boss.x > boss.startX) boss.dir = -1;
+      boss.shootT -= dt;
+      if (boss.shootT <= 0) {
+        boss.shootT = 1.4;
+        const bx = boss.x + 20, by = boss.y + 30;
+        const dx = P.x - bx, dy = (P.y + 10) - by, l = Math.hypot(dx, dy) || 1;
+        ebullets.push({ x: bx, y: by, vx: dx / l * 280, vy: dy / l * 280, w: 12, h: 12, big: true });
+        if (boss.hp < boss.max * 0.5) {
+          ebullets.push({ x: bx, y: by, vx: dx / l * 280, vy: dy / l * 280 - 90, w: 12, h: 12, big: true });
+        }
+        beep(120, 0.2, "sawtooth", 0.08);
+      }
+      if (rectHit(boss, P) && P.inv <= 0) hurtPlayer();
+    }
+  }
+
+  // Balas del jugador
+  for (const b of bullets) {
+    b.x += b.vx * dt; b.y += b.vy * dt;
+    for (const e of enemies) {
+      if (!e.dead && rectHit(b, e)) { b.dead = true; damageEnemy(e, b.dmg); }
+    }
+    if (boss && boss.intro <= 0 && rectHit(b, boss)) { b.dead = true; boss.hp -= b.dmg; boom(b.x, b.y, 3, "#fde047"); checkBoss(); }
+    if (b.x < camX - 20 || b.x > camX + W + 20) b.dead = true;
+  }
+  bullets = bullets.filter(b => !b.dead);
+
+  // Balas enemigas
+  for (const b of ebullets) {
+    b.x += b.vx * dt; b.y += b.vy * dt;
+    if (rectHit(b, P) && P.inv <= 0) { b.dead = true; hurtPlayer(); }
+    if (b.x < camX - 40 || b.x > camX + W + 40 || b.y > GROUND + 10 || b.y < -20) b.dead = true;
+  }
+  ebullets = ebullets.filter(b => !b.dead);
+
+  // Granadas
+  for (const g of grenades) {
+    g.vy += 900 * dt; g.x += g.vx * dt; g.y += g.vy * dt;
+    let explode = g.y + g.h >= GROUND;
+    for (const e of enemies) if (rectHit(g, e)) explode = true;
+    if (boss && boss.intro <= 0 && rectHit(g, boss)) explode = true;
+    if (explode) {
+      g.dead = true;
+      boom(g.x, g.y, 24);
+      shake = 0.2; beep(80, 0.3, "sawtooth", 0.08);
+      const area = { x: g.x - 60, y: g.y - 60, w: 120, h: 120 };
+      for (const e of enemies) if (!e.dead && rectHit(area, e)) damageEnemy(e, 3);
+      if (boss && boss.intro <= 0 && rectHit(area, boss)) { boss.hp -= 8; checkBoss(); }
+    }
+  }
+  grenades = grenades.filter(g => !g.dead);
+
+  // Prisioneros / items
+  for (const p of pickups) {
+    if (p.dead) continue;
+    if (p.type === "pow" && !p.free && rectHit(p, P)) {
+      p.free = true; p.t = 0; score += 500; P.hmg = true; P.grenades += 5; beep(900, 0.3, "triangle");
+    }
+    if (p.free) { p.t += dt; if (p.t > 1.5) p.dead = true; }
+  }
+  pickups = pickups.filter(p => !p.dead);
+
+  // Particulas
+  for (const p of particles) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 400 * dt; p.life -= dt; }
+  particles = particles.filter(p => p.life > 0);
+  if (shake > 0) shake -= dt;
+  goBlink = (enemies.length === 0 && !boss) ? (t % 1 < 0.6) : false;
+}
+
+function damageEnemy(e, d) {
+  e.hp -= d;
+  if (e.hp <= 0 && !e.dead) {
+    e.dead = true; score += e.type === "runner" ? 150 : 100;
+    boom(e.x + 12, e.y + 20, 10, "#dc2626"); beep(150, 0.12, "sawtooth");
+  }
+}
+
+function checkBoss() {
+  boss.hitT = 0.08;
+  if (boss.hp <= 0 && !boss.dead) {
+    boss.dead = true; score += 3000;
+    for (let i = 0; i < 8; i++) boom(boss.x + Math.random() * boss.w, boss.y + Math.random() * boss.h, 20);
+    shake = 1; beep(60, 1, "sawtooth", 0.12);
+    ebullets = [];
+    setTimeout(() => { if (state === "play") state = "victory"; }, 1800);
+    boss.active = false; boss.hp = 0;
+  }
+}
+
+function hurtPlayer() {
+  if (boss && boss.dead) return;
+  P.hp--; P.inv = 1.5; boom(P.x + 12, P.y + 20, 10, "#ef4444"); beep(100, 0.25, "sawtooth", 0.08); shake = 0.2;
+  if (P.hp <= 0) {
+    lives--;
+    if (lives <= 0) { state = "gameover"; }
+    else { spawnPlayer(false); }
+  }
+}
+
+// ---------- Dibujo ----------
+function text(s, x, y, size = 20, col = "#fff", align = "left") {
+  ctx.font = `bold ${size}px "Courier New", monospace`;
+  ctx.textAlign = align;
+  ctx.fillStyle = "#000"; ctx.fillText(s, x + 2, y + 2);
+  ctx.fillStyle = col; ctx.fillText(s, x, y);
+}
+
+const SKY = ["#5b2a6e", "#8e2f6a", "#c2395a", "#e2573f", "#f27a2f", "#f9a03a", "#fcc454", "#fde08a"];
+const CLOUDS = [[60, 70, 60], [300, 40, 80], [520, 95, 50], [700, 55, 70]];
+
+function drawBackground() {
+  const cx = Math.round(camX || 0);
+  const band = Math.ceil(GROUND / SKY.length / PX) * PX;
+  SKY.forEach((c, i) => { ctx.fillStyle = c; ctx.fillRect(0, i * band, W, band + 1); });
+  // Sol en pixeles
+  const sx = 600 - Math.round(cx * 0.02 / PX) * PX, sy = 190;
+  ctx.fillStyle = "#fff4c2";
+  for (let dy = -40; dy < 40; dy += PX) { const hw = Math.round(Math.sqrt(1600 - dy * dy) / PX) * PX; ctx.fillRect(sx - hw, sy + dy, hw * 2, PX); }
+  // Nubes
+  ctx.fillStyle = "rgba(255, 220, 190, 0.55)";
+  for (const [x, y, w] of CLOUDS) {
+    const px = ((x - cx * 0.06) % (W + 120) + W + 120) % (W + 120) - 60;
+    ctx.fillRect(px, y, w, 8); ctx.fillRect(px + 10, y - 8, w - 24, 8); ctx.fillRect(px - 8, y + 8, w + 16, 6);
+  }
+  // Capas con parallax
+  const mo = -((cx * 0.2) % 512);
+  for (let i = 0; i < 3; i++) ctx.drawImage(BG.mountains, mo + i * 512, GROUND - 140, 512, 140);
+  const ro = -((cx * 0.5) % 640);
+  for (let i = 0; i < 3; i++) ctx.drawImage(BG.ruins, ro + i * 640, GROUND - 140, 640, 140);
+  // Suelo
+  const go = -(cx % 128);
+  for (let i = 0; i < 8; i++) ctx.drawImage(BG.ground, go + i * 128, GROUND, 128, H - GROUND);
+}
+
+function drawSoldier(x, y, face, pal, frame = "idle", scale = PX) {
+  drawSpr(soldierSprite(pal, frame), x, y, face < 0, scale);
+}
+
+function walkFrame(vx, onGround) {
+  if (!onGround) return "jump";
+  if (vx) return Math.floor(t * 10) % 2 ? "run1" : "run2";
+  return "idle";
+}
+
+function drawGame() {
+  ctx.save();
+  if (shake > 0) ctx.translate((Math.random() - 0.5) * 8, (Math.random() - 0.5) * 8);
+  drawBackground();
+  ctx.translate(-Math.round(camX), 0);
+
+  // Decoracion
+  for (const pr of PROPS) {
+    const s = PROP_SPR[pr.type];
+    if (pr.x + s.width * PX < camX || pr.x > camX + W) continue;
+    drawSpr(s, pr.x, GROUND + 4 - s.height * PX + (pr.type === "cactus" ? 2 : 0), false);
+  }
+
+  // Prisioneros
+  for (const p of pickups) {
+    drawSoldier(p.x, p.y, -1, "pow", p.free ? "jump" : "idle");
+    if (!p.free) {
+      ctx.fillStyle = "#a16207"; ctx.fillRect(p.x + 2, p.y + 24, 20, 4);
+      ctx.fillStyle = "#78350f"; ctx.fillRect(p.x + 2, p.y + 28, 20, 2);
+      text("POW", p.x + 12, p.y - 6, 12, "#fff", "center");
+    } else text("H", p.x + 12, p.y - 6 - p.t * 20, 22, "#fde047", "center");
+  }
+
+  // Enemigos
+  for (const e of enemies) {
+    const f = P.x < e.x ? -1 : 1;
+    drawSoldier(e.x, e.y, f, e.type === "runner" ? "runner" : "rebel", walkFrame(e.vx, true));
+  }
+
+  // Jefe: tanque
+  if (boss) {
+    const b = boss;
+    ctx.save();
+    if (b.dead) ctx.filter = "brightness(0.35)";
+    drawSpr(TANK, b.x - 50, b.y, false);
+    ctx.restore();
+    if (b.hitT > 0 && !b.dead) {
+      ctx.save(); ctx.globalCompositeOperation = "lighter"; ctx.globalAlpha = 0.45;
+      drawSpr(TANK, b.x - 50, b.y, false); ctx.restore();
+    }
+    if (b.dead && Math.floor(t * 8) % 2) { ctx.fillStyle = "#374151"; ctx.fillRect(b.x + 80 + (t * 7 % 6), b.y - 14, 12, 12); }
+  }
+
+  // Jugador
+  if (P && !(P.inv > 0 && Math.floor(t * 20) % 2 === 0)) {
+    drawSoldier(P.x, P.y, P.face, P.char.pal, walkFrame(P.vx, P.onGround));
+    if (P.shootT > (P.hmg ? P.char.fireDelay * 0.45 : P.char.fireDelay) - 0.05) {
+      ctx.fillStyle = "#fff7ae"; ctx.fillRect(P.face > 0 ? P.x + 24 : P.x - 8, P.y + 18, 8, 6);
+      ctx.fillStyle = "#f97316"; ctx.fillRect(P.face > 0 ? P.x + 28 : P.x - 8, P.y + 20, 4, 2);
+    }
+  }
+
+  // Granadas
+  for (const g of grenades) {
+    const gx = Math.round(g.x / PX) * PX, gy = Math.round(g.y / PX) * PX;
+    ctx.fillStyle = "#1a2e05"; ctx.fillRect(gx - 4, gy - 4, 8, 8);
+    ctx.fillStyle = "#4d7c0f"; ctx.fillRect(gx - 2, gy - 2, 4, 4);
+    ctx.fillStyle = "#a3e635"; ctx.fillRect(gx - 2, gy - 2, 2, 2);
+  }
+  // Balas
+  for (const b of bullets) {
+    ctx.fillStyle = "#f59e0b"; ctx.fillRect(Math.round(b.x), Math.round(b.y), b.w, b.h);
+    ctx.fillStyle = "#fffbeb"; ctx.fillRect(Math.round(b.x) + (b.vx > 0 ? 2 : 0), Math.round(b.y) + 1, b.w - 2, 2);
+  }
+  for (const b of ebullets) {
+    const bx = Math.round(b.x - b.w / 2), by = Math.round(b.y - b.h / 2);
+    ctx.fillStyle = b.big ? "#9a3412" : "#7f1d1d"; ctx.fillRect(bx, by, b.w, b.h);
+    ctx.fillStyle = b.big ? "#fb923c" : "#ef4444"; ctx.fillRect(bx + 2, by + 2, b.w - 4, b.h - 4);
+    ctx.fillStyle = "#fde047"; ctx.fillRect(bx + b.w / 2 - 1, by + b.h / 2 - 1, 2, 2);
+  }
+  // Particulas (pixeles cuadrados)
+  for (const p of particles) { ctx.fillStyle = p.col; const s = p.r > 3 ? 4 : 2; ctx.fillRect(Math.round(p.x / PX) * PX, Math.round(p.y / PX) * PX, s, s); }
+  ctx.restore();
+
+  drawHUD();
+}
+
+function drawHUD() {
+  text(P.char.name, 16, 28, 20, "#fff");
+  // Vida
+  for (let i = 0; i < P.char.hp; i++) {
+    ctx.fillStyle = i < P.hp ? "#ef4444" : "#3f3f46"; ctx.fillRect(16 + i * 22, 38, 18, 12);
+  }
+  text("VIDAS x" + lives, 16, 72, 16, "#fff");
+  text("BOMBAS " + P.grenades, 16, 94, 16, "#fff");
+  if (P.hmg) text("HEAVY MACHINE GUN", 16, 116, 14, "#fde047");
+  text("SCORE " + String(score).padStart(6, "0"), W - 16, 28, 20, "#fff", "right");
+
+  if (goBlink) text("GO  >>>", W - 40, 80, 32, "#fff", "right");
+
+  if (boss && !boss.dead) {
+    ctx.fillStyle = "#000"; ctx.fillRect(W / 2 - 152, 400, 304, 20);
+    ctx.fillStyle = "#dc2626"; ctx.fillRect(W / 2 - 150, 402, 300 * Math.max(0, boss.hp) / boss.max, 16);
+    text("TANQUE JEFE", W / 2, 396, 14, "#fff", "center");
+  }
+  if (boss && boss.dead) text("MISION COMPLETA!", W / 2, 200, 40, "#fde047", "center");
+}
+
+function drawTitle() {
+  drawBackground();
+  ctx.fillStyle = "rgba(0,0,0,0.45)"; ctx.fillRect(0, 0, W, H);
+  text("METAL STRIKE", W / 2, 150, 72, "#fde047", "center");
+  text("- MVP -", W / 2, 190, 24, "#fff", "center");
+  if (t % 1 < 0.65) text("PRESIONA ENTER PARA EMPEZAR", W / 2, 300, 24, "#fff", "center");
+  text("Mover: A/D o flechas   Saltar: W/Espacio", W / 2, 370, 16, "#e5e7eb", "center");
+  text("Disparar: J o Z   Granada: K o X", W / 2, 394, 16, "#e5e7eb", "center");
+}
+
+function drawSelect() {
+  ctx.fillStyle = "#18181b"; ctx.fillRect(0, 0, W, H);
+  text("ELIGE TU PERSONAJE", W / 2, 70, 38, "#fde047", "center");
+  CHARACTERS.forEach((c, i) => {
+    const x = 90 + i * 240, y = 110, sel = i === selected;
+    ctx.fillStyle = sel ? "#3f3f46" : "#27272a"; ctx.fillRect(x, y, 200, 240);
+    ctx.strokeStyle = sel ? "#fde047" : "#52525b"; ctx.lineWidth = sel ? 4 : 2; ctx.strokeRect(x, y, 200, 240);
+    drawSoldier(x + 100 - 36, y + 20, 1, c.pal, sel && Math.floor(t * 4) % 2 ? "run2" : "idle", 6);
+    text(c.name, x + 100, y + 150, 24, sel ? "#fde047" : "#fff", "center");
+    text(c.desc, x + 100, y + 172, 13, "#d4d4d8", "center");
+    text("VIDA   " + "■".repeat(c.hp), x + 100, y + 196, 13, "#fca5a5", "center");
+    text("VEL    " + "■".repeat(Math.round(c.speed / 50)), x + 100, y + 214, 13, "#93c5fd", "center");
+    text("CADENCIA " + "■".repeat(Math.round((0.34 - c.fireDelay) * 25)), x + 100, y + 232, 13, "#fde68a", "center");
+  });
+  text("< >  para elegir     ENTER para confirmar", W / 2, 400, 18, "#fff", "center");
+}
+
+function drawIntro() {
+  ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H);
+  text("MISION 1", W / 2, 180, 56, "#fde047", "center");
+  text("Cruza el desierto y destruye el tanque enemigo", W / 2, 230, 20, "#fff", "center");
+  text("Rescata prisioneros (POW) para conseguir la Heavy Machine Gun", W / 2, 262, 16, "#a1a1aa", "center");
+  if (introT % 0.8 < 0.5) text("PREPARATE...", W / 2, 330, 24, "#fff", "center");
+}
+
+function drawEnd(win) {
+  if (win) drawGame(); else drawBackground();
+  ctx.fillStyle = "rgba(0,0,0,0.7)"; ctx.fillRect(0, 0, W, H);
+  text(win ? "MISION CUMPLIDA" : "GAME OVER", W / 2, 180, 56, win ? "#fde047" : "#ef4444", "center");
+  text("PUNTAJE: " + score, W / 2, 240, 26, "#fff", "center");
+  if (t % 1 < 0.65) text("ENTER para volver a elegir personaje", W / 2, 320, 20, "#fff", "center");
+}
+
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+  if (state === "title") drawTitle();
+  else if (state === "select") drawSelect();
+  else if (state === "intro") drawIntro();
+  else if (state === "play") drawGame();
+  else if (state === "gameover") drawEnd(false);
+  else if (state === "victory") drawEnd(true);
+}
+
+// ---------- Loop ----------
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(0.033, (now - last) / 1000);
+  last = now;
+  update(dt); draw();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
