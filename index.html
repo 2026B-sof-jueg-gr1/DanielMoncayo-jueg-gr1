@@ -2,18 +2,240 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<title>Guayakill</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Guayakill · Run and gun en el Malecón 2000</title>
+<meta name="description" content="Guayakill: juego de acción 2D en pixel art hecho con Phaser 3, ambientado en Guayaquil. Juega gratis en el navegador.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&display=swap" rel="stylesheet">
 <style>
-  html, body { margin: 0; height: 100%; background: #111; overflow: hidden; }
-  #game { width: 100%; height: 100%; }
+  :root {
+    --night: #0b1020;
+    --night-2: #141b33;
+    --celeste: #4fb0e5;
+    --yellow: #fde047;
+    --white: #f5f2ea;
+    --muted: #a9b4cc;
+    --red: #e04848;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--night);
+    color: var(--white);
+    font-family: "VT323", "Courier New", monospace;
+    font-size: 24px;
+    line-height: 1.35;
+  }
+  /* lineas de TV CRT */
+  body::after {
+    content: "";
+    position: fixed; inset: 0;
+    pointer-events: none;
+    background: repeating-linear-gradient(to bottom, rgba(0,0,0,0) 0 2px, rgba(0,0,0,.18) 2px 3px);
+    z-index: 100;
+  }
+  a { color: var(--celeste); }
+  .px { font-family: "Press Start 2P", "Courier New", monospace; }
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
+
+  /* ---------- portada ---------- */
+  header.hero {
+    position: relative;
+    min-height: 92vh;
+    display: flex; align-items: center; justify-content: center;
+    text-align: center;
+    overflow: hidden;
+    background: linear-gradient(to bottom, #1f3d7a 0%, #3f6fb5 45%, #e9a36b 78%, #f1c27d 100%);
+  }
+  .skyline { position: absolute; left: 0; right: 0; bottom: 0; width: 100%; height: 40%; image-rendering: pixelated; }
+  .hero-inner { position: relative; z-index: 2; padding: 24px 16px 36vh; }
+  .badge { display: inline-block; font-size: 11px; padding: 8px 12px; background: var(--night); color: var(--yellow); border: 3px solid var(--yellow); margin-bottom: 28px; }
+  h1 {
+    margin: 0;
+    font-size: clamp(38px, 9vw, 92px);
+    color: var(--yellow);
+    text-shadow: 5px 5px 0 #7c2d12, 9px 9px 0 rgba(0,0,0,.35);
+    letter-spacing: 2px;
+  }
+  .tag { margin: 18px 0 0; font-size: clamp(13px, 2.2vw, 18px); color: var(--white); text-shadow: 3px 3px 0 rgba(0,0,0,.5); }
+  .play {
+    display: inline-block;
+    margin-top: 44px;
+    padding: 26px 46px;
+    font-size: clamp(22px, 4vw, 34px);
+    color: var(--night);
+    background: var(--yellow);
+    text-decoration: none;
+    border: 6px solid var(--night);
+    box-shadow: 8px 8px 0 var(--red);
+    animation: pulse 1.1s steps(2) infinite;
+  }
+  .play:hover, .play:focus-visible { background: var(--white); box-shadow: 4px 4px 0 var(--red); transform: translate(4px, 4px); animation: none; outline: none; }
+  @keyframes pulse { 50% { box-shadow: 8px 8px 0 var(--celeste); } }
+  .hint { margin-top: 22px; font-size: 22px; color: var(--night); background: rgba(245,242,234,.85); display: inline-block; padding: 4px 12px; }
+
+  /* ---------- secciones ---------- */
+  section { padding: 72px 0; border-top: 4px dashed #26304f; }
+  section:nth-of-type(even) { background: var(--night-2); }
+  h2 { font-size: clamp(16px, 3vw, 24px); color: var(--celeste); margin: 0 0 28px; line-height: 1.6; }
+  h2::before { content: "> "; color: var(--yellow); }
+  h3 { font-size: 14px; color: var(--yellow); margin: 0 0 12px; line-height: 1.6; }
+  .logline { font-size: clamp(28px, 4vw, 38px); line-height: 1.25; margin: 0 0 28px; color: var(--white); }
+  .logline b { color: var(--yellow); font-weight: normal; }
+  p { margin: 0 0 16px; }
+  .muted { color: var(--muted); }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 20px; }
+  .box { background: var(--night); border: 3px solid #2f3b63; padding: 22px; box-shadow: 6px 6px 0 #05070f; }
+  section:nth-of-type(odd) .box { background: var(--night-2); }
+  .box .icon { font-size: 34px; display: block; margin-bottom: 8px; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 24px; }
+  th, td { text-align: left; padding: 10px 14px; border-bottom: 2px solid #2f3b63; }
+  th { color: var(--yellow); font-family: "Press Start 2P", monospace; font-size: 12px; }
+  kbd { font-family: "Press Start 2P", monospace; font-size: 12px; background: var(--white); color: var(--night); padding: 4px 8px; border-bottom: 4px solid #8b93a8; margin: 0 2px; display: inline-block; }
+
+  .rating { display: flex; gap: 24px; align-items: flex-start; flex-wrap: wrap; }
+  .esrb { flex: 0 0 132px; height: 176px; background: var(--white); color: var(--night); border: 6px solid var(--white); outline: 4px solid var(--night); display: flex; flex-direction: column; }
+  .esrb .letter { flex: 1; display: flex; align-items: center; justify-content: center; font-family: "Press Start 2P", monospace; font-size: 64px; background: var(--night); color: var(--white); }
+  .esrb .label { font-family: "Press Start 2P", monospace; font-size: 9px; text-align: center; padding: 8px 4px; line-height: 1.5; }
+  .rating-text { flex: 1; min-width: 260px; }
+  .descriptors { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; }
+  .descriptors span { border: 2px solid var(--celeste); padding: 2px 10px; }
+
+  .honor li { margin-bottom: 14px; }
+  .honor { list-style: none; padding: 0; margin: 0; }
+  .honor li::before { content: "★ "; color: var(--yellow); }
+
+  footer { padding: 48px 0 64px; text-align: center; border-top: 4px dashed #26304f; color: var(--muted); }
+  footer .links { display: flex; gap: 16px; justify-content: center; flex-wrap: wrap; margin-bottom: 18px; }
+  .btn { font-family: "Press Start 2P", monospace; font-size: 12px; color: var(--night); background: var(--celeste); padding: 14px 18px; text-decoration: none; border: 4px solid var(--night); box-shadow: 4px 4px 0 #05070f; }
+  .btn.alt { background: var(--white); }
+
+  @media (prefers-reduced-motion: reduce) { .play { animation: none; } html { scroll-behavior: auto; } }
 </style>
 </head>
 <body>
-<div id="game"></div>
-<script src="lib/phaser.min.js"></script>
-<script src="src/sprites.js"></script>
-<script src="src/scenes.js"></script>
-<script src="src/main.js"></script>
+
+<header class="hero">
+  <svg class="skyline" viewBox="0 0 320 120" preserveAspectRatio="none" aria-hidden="true" shape-rendering="crispEdges">
+    <!-- rio Guayas -->
+    <rect x="0" y="84" width="320" height="36" fill="#2c5f8a"/>
+    <rect x="0" y="88" width="320" height="2" fill="#4fb0e5" opacity=".5"/>
+    <!-- cerro Santa Ana y faro -->
+    <path d="M110 84 L140 52 L170 84 Z" fill="#2f6b3a"/>
+    <rect x="124" y="64" width="6" height="6" fill="#e04848"/><rect x="132" y="70" width="6" height="6" fill="#fde047"/><rect x="144" y="66" width="6" height="6" fill="#4fb0e5"/><rect x="152" y="74" width="6" height="6" fill="#f5f2ea"/><rect x="138" y="58" width="6" height="6" fill="#e9a36b"/>
+    <rect x="137" y="36" width="6" height="16" fill="#f5f2ea"/><rect x="137" y="40" width="6" height="3" fill="#e04848"/><rect x="137" y="46" width="6" height="3" fill="#e04848"/><rect x="136" y="32" width="8" height="4" fill="#fde047"/>
+    <!-- casas de colores -->
+    <rect x="4" y="62" width="18" height="22" fill="#e04848"/><rect x="22" y="56" width="16" height="28" fill="#4fb0e5"/><rect x="38" y="66" width="20" height="18" fill="#fde047"/><rect x="58" y="58" width="16" height="26" fill="#a855f7"/><rect x="74" y="64" width="18" height="20" fill="#22c55e"/><rect x="92" y="60" width="16" height="24" fill="#f97316"/>
+    <!-- torre del reloj -->
+    <rect x="208" y="34" width="12" height="50" fill="#e9d8b4"/><path d="M206 34 L214 22 L222 34 Z" fill="#2f9e6f"/><rect x="211" y="40" width="6" height="6" fill="#0b1020"/>
+    <!-- casas derecha -->
+    <rect x="174" y="62" width="16" height="22" fill="#22c55e"/><rect x="190" y="58" width="16" height="26" fill="#e04848"/><rect x="224" y="60" width="18" height="24" fill="#4fb0e5"/><rect x="242" y="66" width="16" height="18" fill="#fde047"/><rect x="258" y="56" width="18" height="28" fill="#f97316"/><rect x="276" y="62" width="20" height="22" fill="#a855f7"/><rect x="296" y="58" width="24" height="26" fill="#e04848"/>
+    <!-- ventanas -->
+    <g fill="#0b1020" opacity=".55"><rect x="8" y="68" width="4" height="4"/><rect x="26" y="62" width="4" height="4"/><rect x="62" y="64" width="4" height="4"/><rect x="96" y="66" width="4" height="4"/><rect x="194" y="64" width="4" height="4"/><rect x="228" y="66" width="4" height="4"/><rect x="262" y="62" width="4" height="4"/><rect x="300" y="64" width="4" height="4"/></g>
+    <!-- malecon -->
+    <rect x="0" y="100" width="320" height="20" fill="#9c9486"/><rect x="0" y="100" width="320" height="3" fill="#c9c0ae"/>
+    <g fill="#7f786b"><rect x="10" y="108" width="20" height="2"/><rect x="50" y="112" width="20" height="2"/><rect x="90" y="108" width="20" height="2"/><rect x="130" y="112" width="20" height="2"/><rect x="170" y="108" width="20" height="2"/><rect x="210" y="112" width="20" height="2"/><rect x="250" y="108" width="20" height="2"/><rect x="290" y="112" width="20" height="2"/></g>
+  </svg>
+  <div class="hero-inner">
+    <span class="badge px">EPN · JUEGOS INTERACTIVOS · 2026-B</span>
+    <h1 class="px">GUAYAKILL</h1>
+    <p class="tag px">Run and gun en el Malecón 2000</p>
+    <a class="play px" href="juego/" aria-label="Jugar Guayakill en el navegador">▶ JUGAR</a><br>
+    <span class="hint">Gratis · en el navegador · teclado</span>
+  </div>
+</header>
+
+<main>
+  <section id="alma">
+    <div class="wrap">
+      <h2 class="px">El alma del juego</h2>
+      <p class="logline">Un soldado porteño cruza el <b>Malecón 2000</b> a punta de balas y granadas para rescatar a los rehenes y detener al <b>tanque</b> que tiene sitiada a la Perla del Pacífico.</p>
+      <div class="grid">
+        <div class="box">
+          <h3 class="px">Resonancia ludonarrativa</h3>
+          <p>La mecánica central es <b>avanzar</b>: el nivel solo se mueve hacia adelante, igual que un paseo por el Malecón. Mientras luchas, recorres la ciudad de verdad: el faro del Cerro Santa Ana, las casas de colores de Las Peñas, la Torre del Reloj y el río Guayas.</p>
+        </div>
+        <div class="box">
+          <h3 class="px">Qué se aprende jugando</h3>
+          <p>El fondo del nivel recrea lugares reales de Guayaquil. Para ganar hay que recorrer el Malecón completo, así que terminas reconociendo sus íconos sin haber leído un texto.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="caracteristicas">
+    <div class="wrap">
+      <h2 class="px">Características</h2>
+      <div class="grid">
+        <div class="box"><span class="icon" aria-hidden="true">🧑‍✈️</span><h3 class="px">3 soldados</h3><p>Lucho (equilibrado), Bruno (resistente) y Maya (rápida), cada uno con su vida, velocidad y cadencia.</p></div>
+        <div class="box"><span class="icon" aria-hidden="true">💥</span><h3 class="px">Arsenal</h3><p>Disparo, granadas y la Ametralladora Pesada, que ganas al liberar rehenes.</p></div>
+        <div class="box"><span class="icon" aria-hidden="true">🛡️</span><h3 class="px">Jefe final</h3><p>Un tanque enemigo te espera al final del Malecón. Tráete granadas.</p></div>
+        <div class="box"><span class="icon" aria-hidden="true">👾</span><h3 class="px">100 % código</h3><p>Todo el pixel art y los efectos de sonido se generan con código: el juego no carga imágenes ni audios externos.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="controles">
+    <div class="wrap">
+      <h2 class="px">Controles</h2>
+      <table>
+        <thead><tr><th>Acción</th><th>Teclas</th></tr></thead>
+        <tbody>
+          <tr><td>Moverse</td><td><kbd>A</kbd> <kbd>D</kbd> o flechas</td></tr>
+          <tr><td>Saltar</td><td><kbd>W</kbd> o <kbd>Espacio</kbd></td></tr>
+          <tr><td>Disparar</td><td><kbd>J</kbd> o <kbd>Z</kbd></td></tr>
+          <tr><td>Granada</td><td><kbd>K</kbd> o <kbd>X</kbd></td></tr>
+          <tr><td>Empezar / confirmar</td><td><kbd>Enter</kbd></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="legal">
+    <div class="wrap">
+      <h2 class="px">Las reglas del mundo real</h2>
+      <div class="rating">
+        <div class="esrb" role="img" aria-label="Clasificación creativa T, adolescentes">
+          <div class="letter">T</div>
+          <div class="label">TEEN<br>ESTILO ESRB</div>
+        </div>
+        <div class="rating-text">
+          <h3 class="px">Clasificación creativa: T (13+)</h3>
+          <p>Apto para cualquier guayaquileño con pulso y paciencia para el calor del mediodía. Contiene violencia de caricatura contra soldados de 16 píxeles y un tanque con muy mal carácter. No hay sangre ni gore: los enemigos desaparecen en una explosión de píxeles y, seguramente, vuelven al cuartel a quejarse.</p>
+          <div class="descriptors"><span>Violencia fantástica</span><span>Explosiones pixeladas</span><span>Sin gore</span><span>Sin compras dentro del juego</span></div>
+          <p class="muted" style="margin-top:16px">Equivalencia orientativa: PEGI 12. Es una clasificación creada para el curso, no una calificación oficial de la ESRB ni de PEGI.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="honor">
+    <div class="wrap">
+      <h2 class="px">Muro de Honor</h2>
+      <p>Guayakill existe gracias a estas herramientas y a quienes las comparten:</p>
+      <ul class="honor">
+        <li><b>Phaser 3</b>: motor del juego, de Richard Davey y Phaser Studio. <a href="https://github.com/phaserjs/phaser/blob/master/LICENSE.md">Licencia MIT</a>.</li>
+        <li><b>Press Start 2P</b> (CodeMan38) y <b>VT323</b> (Peter Hull): tipografías de esta página, vía Google Fonts. <a href="https://openfontlicense.org/">SIL Open Font License 1.1</a>.</li>
+        <li><b>Pixel art y escenarios</b>: dibujados píxel a píxel con código por Daniel Moncayo. Uso libre para fines académicos.</li>
+        <li><b>Efectos de sonido</b>: sintetizados en tiempo real con la Web Audio API del navegador; no se usaron grabaciones de terceros.</li>
+        <li><b>Inspiración</b>: el género <i>run and gun</i> de los arcades de los 90. El juego no usa personajes, nombres, gráficos ni sonidos de otros juegos.</li>
+      </ul>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="links">
+      <a class="btn" href="juego/">Jugar</a>
+      <a class="btn alt" href="https://github.com/2026B-sof-jueg-gr1/DanielMoncayo-jueg-gr1">Código en GitHub</a>
+    </div>
+    <p>Guayakill · Daniel Moncayo · Escuela Politécnica Nacional · Juegos Interactivos 2026-B</p>
+  </div>
+</footer>
+
 </body>
 </html>
