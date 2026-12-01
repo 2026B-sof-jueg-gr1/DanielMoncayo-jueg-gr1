@@ -1,0 +1,45 @@
+# Publica la carpeta juego/ en itch.io cada vez que se hace push a main.
+# Configuración (una sola vez, en GitHub > Settings > Secrets and variables > Actions):
+#   Secret   BUTLER_CREDENTIALS  -> API key de itch.io (itch.io > Settings > API keys)
+#   Variable ITCH_USER           -> tu usuario de itch.io
+#   Variable ITCH_GAME           -> el nombre de la página del juego (ej. guayakill)
+name: Publicar en itch.io
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "juego/**"
+      - "lib/**"
+      - ".github/workflows/itchio.yml"
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      HAS_KEY: ${{ secrets.BUTLER_CREDENTIALS != '' }}
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@v4
+
+      - name: Armar el paquete HTML5 (juego + Phaser)
+        run: |
+          mkdir -p build/lib
+          cp -r juego/* build/
+          cp lib/phaser.min.js build/lib/
+          sed -i 's#\.\./lib/phaser.min.js#lib/phaser.min.js#' build/index.html
+
+      - name: Avisar si falta configurar itch.io
+        if: env.HAS_KEY != 'true'
+        run: echo "::warning::Falta el secret BUTLER_CREDENTIALS; no se publica en itch.io."
+
+      - name: Publicar con Butler
+        if: env.HAS_KEY == 'true'
+        uses: yeslayla/butler-publish-itchio-action@master
+        env:
+          BUTLER_CREDENTIALS: ${{ secrets.BUTLER_CREDENTIALS }}
+          CHANNEL: html5
+          ITCH_GAME: ${{ vars.ITCH_GAME }}
+          ITCH_USER: ${{ vars.ITCH_USER }}
+          PACKAGE: build
